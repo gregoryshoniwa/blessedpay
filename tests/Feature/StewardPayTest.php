@@ -33,6 +33,7 @@ class StewardPayTest extends TestCase
         config(['services.stewardpay' => [
             'base_url' => 'https://bank.test/v1', 'client_id' => 'bless_test', 'client_secret' => 'shh-secret',
             'encryption_key' => 'enc-key', 'sandbox' => false, 'timeout' => 5,
+            'show_merchant_name' => true, 'merchant_name' => 'Bless Luxe Private Limited',
         ]]);
 
         config(['blessedpay.methods' => ['ecocash', 'card', 'bank']]); // every way of paying, including the one switched off for now
@@ -178,6 +179,7 @@ class StewardPayTest extends TestCase
         // The bank call ran after the response went out.
         Http::assertSent(fn (ClientRequest $r) => str_ends_with($r->url(), '/sdk/action')
             && $r['authType'] === 'REMOTE' && $r['paymentProcessorLabel'] === 'ECOCASH' && $r['phone'] === '263771234567'
+            && $r['showMerchantName'] === true                 // the prompt names us, not STEWARDPAY
             && $r['hash'] === hash('sha256', 'bless_test'.'enc-key'.'263771234567'.'48.00'));
 
         $this->getJson("/p/{$id}/status")->assertJsonPath('payment.status', 'paid')->assertJsonPath('payment.paid_with', 'ecocash');
@@ -676,5 +678,15 @@ class StewardPayTest extends TestCase
         $overview = $this->actingAs($staff)->getJson('/console-api/overview?mode=live')->assertOk();
         $this->assertSame(['BlessLuxe' => 1, 'Kopje' => 0], collect($overview->json('companies'))->pluck('transactions', 'name')->all());
         $this->assertNull($this->actingAs($owner)->getJson('/console-api/overview?mode=live')->json('companies'));
+    }
+
+    public function test_the_checkout_says_which_name_the_ecocash_prompt_will_show(): void
+    {
+        $id = $this->payment();
+        $this->getJson("/p/{$id}/status")->assertJsonPath('prompt_name', 'Bless Luxe Private Limited');
+
+        // Switched off: the bank is not asked, and the shopper is told to expect the bank's own name.
+        config(['services.stewardpay.show_merchant_name' => false]);
+        $this->getJson("/p/{$id}/status")->assertJsonPath('prompt_name', 'STEWARDPAY');
     }
 }

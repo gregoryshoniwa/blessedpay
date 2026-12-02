@@ -144,6 +144,8 @@ class PayPageController extends Controller
                 'paid_with' => $payment->method,
             ],
             'merchant' => ['name' => $payment->company->name],
+            // What the EcoCash prompt on the phone will name, so the waiting screen can say it first.
+            'prompt_name' => \App\Services\Gateways\StewardPayGateway::promptName(),
             // Each way of paying with what it would cost: the fee on top differs by method.
             'methods' => $payment->isFinal() ? [] : collect(Gateways::get($payment->gateway)->methods($payment))->map(function (array $m) use ($payment) {
                 $quote = Fees::quote($payment->amount, $payment->currency, $m['id'], $payment->company->fee_bearer ?? 'merchant');

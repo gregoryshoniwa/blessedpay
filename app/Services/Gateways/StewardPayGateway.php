@@ -61,6 +61,14 @@ class StewardPayGateway implements BankGateway
         ], fn (?array $m) => $m !== null && in_array($m['id'], $offered, true)));
     }
 
+    /** The name the shopper will read on the EcoCash prompt, for the checkout to announce. */
+    public static function promptName(): string
+    {
+        $name = trim((string) config('services.stewardpay.merchant_name'));
+
+        return config('services.stewardpay.show_merchant_name') && $name !== '' ? $name : 'STEWARDPAY';
+    }
+
     public function beginsSlowly(string $method): bool
     {
         return $method === 'ecocash';
@@ -90,7 +98,10 @@ class StewardPayGateway implements BankGateway
                 'returnUrl' => route('pay.card-return', $payment->publicId()),
             ]),
             'bank' => $this->client->initialize($fields + ['authType' => 'WEB', 'paymentProcessorLabel' => 'TNCB']),
-            'ecocash' => $this->client->initialize($fields + ['authType' => 'REMOTE', 'paymentProcessorLabel' => 'ECOCASH', 'destinationAccount' => '', 'productUids' => ''], timeout: 140),
+            // showMerchantName: the prompt on the phone names OUR registered name at the bank instead of
+            // "STEWARDPAY terminal …". The bank takes the text from its own client record, never from us.
+            'ecocash' => $this->client->initialize($fields + ['authType' => 'REMOTE', 'paymentProcessorLabel' => 'ECOCASH', 'destinationAccount' => '', 'productUids' => '']
+                + (config('services.stewardpay.show_merchant_name') ? ['showMerchantName' => true] : []), timeout: 140),
             default => throw new GatewayUnavailable('That way of paying is not available.'),
         };
 

@@ -398,9 +398,11 @@ const waitingCopy = computed(() =>
                         {{ waitingCopy.steps[2] }}
                     </li>
                 </ol>
-                <!-- EcoCash names the BANK's merchant on the prompt, not the shop: say so, or a careful shopper cancels it. -->
+                <!-- Say what the prompt will name, or a careful shopper cancels it: our name as the bank holds it, or the bank's own merchant (STEWARDPAY). -->
                 <p v-if="method === 'ecocash'" class="mt-5 border-l-4 border-gold bg-paper px-3 py-2.5 text-sm">
-                    The prompt on your phone will say <strong class="font-semibold">{{ money(pay.charged) }} to STEWARDPAY</strong>. That is TN CyberTech Bank's payment service, taking this payment for {{ state.merchant.name }}.
+                    The prompt on your phone will say <strong class="font-semibold">{{ money(pay.charged) }} to {{ state.prompt_name || 'STEWARDPAY' }}</strong>.
+                    <template v-if="(state.prompt_name || 'STEWARDPAY') === 'STEWARDPAY'">That is TN CyberTech Bank's payment service, taking this payment for {{ state.merchant.name }}.</template>
+                    <template v-else>That is the registered name this payment for {{ state.merchant.name }} is taken under.</template>
                 </p>
                 <p class="mt-4 text-sm text-mute">Keep this page open. It updates by itself.</p>
                 <button type="button" class="link mt-3 min-h-11 text-sm" @click="another">Choose another way to pay</button>
