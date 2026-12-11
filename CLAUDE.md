@@ -94,7 +94,7 @@ php artisan migrate
 php artisan test
 php artisan blessedpay:admin                   # the owner admin: create, or reset the password (asks for it)
 php artisan blessedpay:admin --ensure          # deploy step: create the owner admin once from BLESSEDPAY_ADMIN_PASSWORD
-php artisan payments:callbacks                # retry failed callbacks, re-check pending
+php artisan payments:callbacks                # retry failed callbacks, re-check pending (also every 5 minutes in routes/console.php — needs the Scheduler switched on in Laravel Cloud)
 ```
 
 ## Decisions already made
