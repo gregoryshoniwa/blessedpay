@@ -689,4 +689,41 @@ class StewardPayTest extends TestCase
         config(['services.stewardpay.show_merchant_name' => false]);
         $this->getJson("/p/{$id}/status")->assertJsonPath('prompt_name', 'STEWARDPAY');
     }
+
+    public function test_a_payment_out_of_time_is_closed_when_the_console_is_read(): void
+    {
+        $this->bank([]);
+        $id = $this->payment();
+        $staff = User::factory()->create(['company_id' => null, 'role' => 'super_admin', 'status' => 'active']);
+
+        // Nobody opened the checkout again, and nothing runs on a timer: it must not stay pending.
+        $this->travel(31)->minutes();
+        $rows = $this->actingAs($staff)->getJson('/console-api/payments?mode=live')->assertOk()->json('payments');
+
+        $this->assertSame('failed', $rows[0]['status']);
+        $this->assertSame('failed', Payment::findPublic($id)->status);
+        Http::assertSent(fn (ClientRequest $r) => $r->url() === 'https://shop.test/hooks/pay' && $r['payment']['status'] === 'failed'); // the shop is told
+    }
+
+    public function test_a_try_the_bank_never_answers_for_stops_holding_the_payment_open(): void
+    {
+        $this->bank([
+            self::BANK.'/sdk/action' => Http::response($this->envelope(['uid' => 'u1', 'status' => 'PENDING', 'sessionId' => 'S1', 'targetUrl' => 'https://na.gateway.mastercard.com/x'])),
+            self::BANK.'/sdk/mpgs/poll/u1' => Http::response($this->envelope(['uid' => 'u1', 'status' => 'PENDING', 'amount' => '48.00'])),
+        ]);
+        $id = $this->payment();
+        $this->postJson("/p/{$id}/pay", ['method' => 'card'])->assertOk();
+        $staff = User::factory()->create(['company_id' => null, 'role' => 'super_admin', 'status' => 'active']);
+
+        // Just out of time, the bank still says "pending": keep waiting, the card may yet be approved.
+        $this->travel(40)->minutes();
+        $this->actingAs($staff)->getJson('/console-api/payments/'.$id)->assertOk()->assertJsonPath('payment.status', 'pending');
+
+        // Two hours past its time and still no answer: closed, and the trail says the bank never confirmed.
+        $this->travel(3)->hours();
+        $this->actingAs($staff)->getJson('/console-api/payments/'.$id)->assertOk()->assertJsonPath('payment.status', 'failed');
+        $payment = Payment::findPublic($id);
+        $this->assertSame('failed', $payment->attempts()->first()->status);
+        $this->assertTrue($payment->events()->where('type', 'attempt.failed')->where('actor', 'bank')->exists());
+    }
 }

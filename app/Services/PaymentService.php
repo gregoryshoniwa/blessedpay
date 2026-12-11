@@ -9,6 +9,7 @@ use App\Services\Gateways\Gateways;
 use App\Services\Gateways\GatewayUnavailable;
 use App\Support\Phone;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Throwable;
 
@@ -22,6 +23,9 @@ use Throwable;
  */
 class PaymentService
 {
+    /** How long after a payment ran out of time we keep waiting for the bank to answer for an open try. */
+    public const GIVE_UP_HOURS = 2;
+
     public function __construct(private CallbackSender $callbacks) {}
 
     /**
@@ -303,15 +307,60 @@ class PaymentService
 
         $payment->refresh();
 
-        if (! $payment->isFinal() && $payment->expires_at?->isPast() && ! $payment->attempts()->where('status', 'pending')->exists()) {
-            $payment = $this->settle($payment, 'failed', [
-                'summary' => 'Payment expired: it was not completed in time',
-                // Out of time with nothing failing is the shopper walking away, not a fault.
-                'actor' => $payment->attempts()->exists() ? 'system' : 'shopper',
-            ]);
+        if (! $payment->isFinal() && $payment->expires_at?->isPast()) {
+            $open = $payment->attempts()->where('status', 'pending')->get();
+
+            // A try the bank has still not answered for, long after time ran out, must not hold the
+            // payment open for ever. It is closed here; if the bank later says it WAS paid, "paid"
+            // still wins (see settle), so no money is lost by closing.
+            if ($open->isNotEmpty() && $payment->expires_at->lt(now()->subHours(self::GIVE_UP_HOURS))) {
+                foreach ($open as $attempt) {
+                    $attempt->forceFill(['status' => 'failed', 'error' => 'The bank never confirmed this try.'])->save();
+                    $payment->log('attempt.failed', $attempt->label().' was never confirmed by the bank, '.self::GIVE_UP_HOURS.' hours after the payment ran out of time', null,
+                        actor: 'bank', level: 'error', attempt: $attempt);
+                }
+                $open = collect();
+            }
+
+            if ($open->isEmpty()) {
+                $payment = $this->settle($payment, 'failed', [
+                    'summary' => 'Payment expired: it was not completed in time',
+                    // Out of time with nothing failing is the shopper walking away, not a fault.
+                    'actor' => $payment->attempts()->exists() ? 'system' : 'shopper',
+                ]);
+            }
         }
 
         return $payment;
+    }
+
+    /**
+     * Close payments whose time has run out. Nothing runs on a timer in production, so without
+     * this a payment the shopper walked away from stays "pending" until someone looks at it.
+     * Called when the console is read and by `payments:callbacks`. At most once a minute per
+     * scope, a few at a time, so a page never waits long.
+     *
+     * @return int how many were closed
+     */
+    public function closeOverdue(?int $companyId = null, int $limit = 15, bool $throttle = true): int
+    {
+        if ($throttle && ! Cache::add('payments:overdue:'.($companyId ?? 'all'), 1, 60)) {
+            return 0;
+        }
+
+        $closed = 0;
+        Payment::where('status', 'pending')->where('expires_at', '<', now())
+            ->when($companyId, fn ($q) => $q->where('company_id', $companyId))
+            ->oldest('id')->limit($limit)->get()
+            ->each(function (Payment $payment) use (&$closed) {
+                try {
+                    $closed += $this->refresh($payment, 0)->isFinal() ? 1 : 0;
+                } catch (Throwable $e) {
+                    report($e); // one bad payment must not stop the page or the rest
+                }
+            });
+
+        return $closed;
     }
 
     /**

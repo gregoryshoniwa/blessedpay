@@ -20,7 +20,8 @@ class RetryCallbacks extends Command
 
     public function handle(CallbackSender $callbacks, PaymentService $payments): int
     {
-        $settled = 0;
+        // Everything out of time, however old; then the ones still inside their time.
+        $settled = $payments->closeOverdue(limit: 1000, throttle: false);
         Payment::where('status', 'pending')->where('created_at', '>=', now()->subDays(3))->oldest('created_at')
             ->each(function (Payment $payment) use ($payments, &$settled) {
                 $settled += $payments->refresh($payment)->isFinal() ? 1 : 0;

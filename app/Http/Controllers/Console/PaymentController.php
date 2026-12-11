@@ -27,6 +27,7 @@ class PaymentController extends Controller
     {
         $user = $this->need($request, 'payments.view');
         $request->validate(['from' => ['nullable', 'date'], 'to' => ['nullable', 'date', 'after_or_equal:from']]);
+        app(PaymentService::class)->closeOverdue($user->company_id);
         $mode = $request->query('mode') === 'test' ? 'test' : 'live';
         $from = $request->filled('from') ? $request->date('from')->startOfDay() : ($request->filled('to') ? null : now()->startOfMonth());
         $to = $request->filled('to') ? $request->date('to')->endOfDay() : null;
@@ -86,7 +87,9 @@ class PaymentController extends Controller
 
     public function index(Request $request): JsonResponse
     {
-        $this->need($request, 'payments.view');
+        $user = $this->need($request, 'payments.view');
+        // Payments that ran out of time are closed before they are listed, so none shows as pending for ever.
+        app(PaymentService::class)->closeOverdue($user->company_id);
 
         $perPage = in_array((int) $request->query('per_page'), [10, 25, 50, 100], true) ? (int) $request->query('per_page') : 25;
         $query = $this->filtered($request)->with('company:id,name')->withCount('attempts');
@@ -155,6 +158,15 @@ class PaymentController extends Controller
     {
         $this->need($request, 'payments.view');
         $payment = $this->find($request, $id);
+
+        // Out of time and still open: settle it now, so the page never shows a stale "pending".
+        if ($payment->status === 'pending' && $payment->expires_at?->isPast()) {
+            try {
+                $payment = app(PaymentService::class)->refresh($payment, 0)->load('events', 'attempts');
+            } catch (\Throwable $e) {
+                report($e);
+            }
+        }
 
         return response()->json(['payment' => $this->row($request, $payment) + [
             'description' => $payment->description,
