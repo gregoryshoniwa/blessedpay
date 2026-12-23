@@ -48,6 +48,9 @@ return [
         'encryption_key' => env('STEWARDPAY_ENCRYPTION_KEY'),
         'sandbox' => (bool) env('STEWARDPAY_SANDBOX', false),
         'timeout' => (int) env('STEWARDPAY_TIMEOUT', 25),
+        // Optional relay with one fixed address for the bank to whitelist, e.g.
+        // http://user:password@203.0.113.10:3128 — a secret: environment only. Empty = call the bank directly.
+        'proxy' => env('STEWARDPAY_PROXY'),
         // EcoCash prompt: ask the bank to show our registered name instead of "STEWARDPAY terminal …"
         // (bank release 0.1.30). merchant_name is that name exactly as the bank holds it, so the
         // checkout can tell the shopper what to expect; the bank never takes the text from us.

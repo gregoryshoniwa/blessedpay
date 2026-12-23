@@ -212,11 +212,21 @@ class Client
 
     private function request(?int $timeout): PendingRequest
     {
-        return Http::baseUrl($this->config('base_url'))
-            ->acceptJson()->asJson()
+        return $this->http()
             ->withToken($this->token())
-            ->timeout($timeout ?? (int) $this->config('timeout', 25))
-            ->connectTimeout(8);
+            ->timeout($timeout ?? (int) $this->config('timeout', 25));
+    }
+
+    /**
+     * Every call to the bank starts here. When STEWARDPAY_PROXY is set the call leaves through
+     * that relay, so the bank sees ONE fixed address it can whitelist instead of the hosting
+     * platform's shared ones. The relay only carries the encrypted tunnel: it never sees what is sent.
+     */
+    private function http(): PendingRequest
+    {
+        $request = Http::baseUrl($this->config('base_url'))->acceptJson()->asJson()->connectTimeout(8);
+
+        return filled($proxy = $this->config('proxy')) ? $request->withOptions(['proxy' => $proxy]) : $request;
     }
 
     private function token(): string
@@ -229,7 +239,7 @@ class Client
         $credentials = ['clientId' => $this->config('client_id'), 'clientSecret' => $this->config('client_secret')];
 
         try {
-            $response = Http::baseUrl($this->config('base_url'))->acceptJson()->asJson()->timeout(15)->connectTimeout(8)
+            $response = $this->http()->timeout(15)
                 ->post('/merchant/client/token', $credentials);
         } catch (ConnectionException $e) {
             $this->tell('token', 'post', '/merchant/client/token', $credentials, $started, null, $e->getMessage());
